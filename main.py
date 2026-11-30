@@ -269,7 +269,8 @@ def run_target(a, target):
              "crashes": lambda: stage_crashes(a, name, run_id)}[st]()
         else:
             container(PROFILE[st], ["python3", "main.py", *forward_args(a, target), "--only", st])
-        print(f"[*] stage {st} took {time.time() - t0:.0f}s", flush=True)
+        if not IN_CONTAINER:  # the host times the whole container run; don't print it twice
+            print(f"[*] stage {st} took {time.time() - t0:.0f}s", flush=True)
 
 
 def forward_args(a, target):
