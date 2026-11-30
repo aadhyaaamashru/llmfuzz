@@ -1,14 +1,11 @@
-"""Target registry: where each library comes from, how its sources are compiled into a harness,
-and the reference harnesses that the harness stage can pick from.
-
-Templates in argv lists:
-  {src}  prepared copy of the library sources        {h}    harnesses/<target>/
-  {base} base seed directory of the target           {out}  seed output directory of one harness
-  {tmp}  scratch directory of one harness
-
-Each harness lists `covers`: library files and functions it drives. The harness stage scores a harness
-by the LLM's fuzz targets that fall in those files or functions and fuzzes the best ones first.
-"""
+# target registry: where each library comes from, how its sources compile into a harness and
+# the reference harnesses the harness stage picks from
+# templates in argv lists:
+#   {src}  prepared copy of the library sources        {h}    harnesses/<target>/
+#   {base} base seed directory of the target           {out}  seed output directory of one harness
+#   {tmp}  scratch directory of one harness
+# each harness lists covers: the library files and functions it drives. the harness stage scores a
+# harness by the LLM's fuzz targets in those files or functions and fuzzes the best ones first
 
 TARGETS = {
     "mxml": {
@@ -123,6 +120,6 @@ TARGETS = {
 
 
 def lookup(url_or_name):
-    """Registry entry for a target given its name or git URL (None when unknown)."""
+    # registry entry for a target given its name or git url, None when unknown
     key = url_or_name.rstrip("/").removesuffix(".git").rsplit("/", 1)[-1].lower()
     return key, TARGETS.get(key)

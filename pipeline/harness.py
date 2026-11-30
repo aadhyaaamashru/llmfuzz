@@ -1,18 +1,11 @@
-"""Stage 3: harness selection and build.
-
-Picks harnesses from the target's library (harnesses/<target>/, registered in pipeline/targets.py)
-using the LLM's fuzz targets, then for each one:
-  - builds fz  (afl-clang-fast + AddressSanitizer: the binary AFL++ runs)
-  - builds rp  (clang + AddressSanitizer + UBSan: replay of inputs the AFL binary doesn't classify)
-  - builds rr  (clang + AddressSanitizer that keeps going after an error: shows what a crash
-               does after its first fault, e.g. an out-of-bounds read followed by writes)
-  - generates seeds and keeps only those that run cleanly (AFL++ refuses crashing seeds)
-  - writes the AFL++ dictionary (target dictionary + LLM dictionary_tokens)
-Runs inside a container with no network: everything it needs is already on disk.
-
-Usage: python3 -m pipeline.harness --target NAME --checkout DIR --work WORK --triage triage.json
-           --compact compact.json --plan plan.json [--select auto|all|name,name] [--max N]
-"""
+# stage 3: pick harnesses from harnesses/<target>/ using the LLM's fuzz targets, then for each one
+#   fz  afl-clang-fast + ASan, the binary AFL++ runs
+#   rp  clang + ASan + UBSan, replays inputs fz doesn't classify
+#   rr  clang + ASan that keeps going after an error, shows what a crash does after its first fault
+# then generate seeds, drop the ones that crash (AFL++ refuses them) and write the AFL++ dictionary
+# runs with no network, everything it needs is already on disk
+# usage: python3 -m pipeline.harness --target NAME --checkout DIR --work WORK --triage triage.json
+#            --compact compact.json --plan plan.json [--select auto|all|name,name] [--max N]
 import argparse
 import glob
 import json
@@ -27,10 +20,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CFLAGS = ["-g", "-O1", "-fno-omit-frame-pointer", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"]
 VET_ENV = {"ASAN_OPTIONS": "abort_on_error=1:symbolize=0:detect_leaks=0:allocator_may_return_null=1"}
-MAX_SEEDS, MAX_SEED_BYTES = 400, 1 << 16
+MAX_SEEDS = 400
+MAX_SEED_BYTES = 1 << 16
 
 
-def sh(cmd, **kw):
+def run(cmd, **kw):
+    # long compiler lines are shortened in the log
     shown = cmd if len(cmd) <= 14 else cmd[:10] + [f"... ({len(cmd) - 12} more)"] + cmd[-2:]
     print("  $", " ".join(shown), flush=True)
     return subprocess.run(cmd, check=True, **kw)
@@ -41,14 +36,14 @@ def fill(x, **v):
 
 
 def prepare(spec, checkout, src):
-    """Copy the checkout (without .git) and run the target's configure step once."""
+    # copy the checkout without .git and run the target's configure step once
     stamp = os.path.join(src, ".llmfuzz-prepared")
     if os.path.exists(stamp):
         return
     shutil.rmtree(src, ignore_errors=True)
     shutil.copytree(checkout, src, ignore=shutil.ignore_patterns(".git"))
     for cmd in spec["prepare"]:
-        sh(cmd, cwd=src, stdout=subprocess.DEVNULL)
+        run(cmd, cwd=src, stdout=subprocess.DEVNULL)
     open(stamp, "w").close()
 
 
@@ -59,7 +54,7 @@ def lib_sources(spec, src):
 
 
 def score(h, targets, func_file):
-    """Highest LLM priority among fuzz targets this harness drives (by function or by file)."""
+    # highest LLM priority among the fuzz targets this harness drives (by function or by file)
     covers = set(h["covers"])
     best, why = 0, []
     for t in targets:
@@ -71,17 +66,16 @@ def score(h, targets, func_file):
 
 
 def select(spec, triage, compact, how, limit):
-    hs = spec["harnesses"]
     func_file = {}
     for c in compact.get("candidates", []):
         func_file.setdefault(c["function"], os.path.basename(c["file"]))
     targets = triage.get("fuzz_targets", [])
     rows = []
-    for h in hs:
+    for h in spec["harnesses"]:
         s, why = score(h, targets, func_file)
         rows.append({"name": h["name"], "score": s, "matched_fuzz_targets": why})
     if how == "all":
-        chosen = [r for r in rows]
+        chosen = list(rows)
     elif how == "auto":
         chosen = sorted([r for r in rows if r["score"] > 0], key=lambda r: -r["score"]) or rows
     else:
@@ -89,7 +83,8 @@ def select(spec, triage, compact, how, limit):
         chosen = [r for r in rows if r["name"] in names]
         missing = set(names) - {r["name"] for r in chosen}
         if missing:
-            sys.exit(f"[!] unknown harness(es): {', '.join(sorted(missing))}; have {', '.join(h['name'] for h in hs)}")
+            sys.exit(f"unknown harness(es): {', '.join(sorted(missing))}, "
+                     f"have {', '.join(h['name'] for h in spec['harnesses'])}")
     chosen = chosen[:limit] if limit else chosen
     return rows, [r["name"] for r in chosen]
 
@@ -102,15 +97,15 @@ def build(spec, h, src, hdir, out):
     srcs = lib_sources(spec, src)
     hfile = os.path.join(hdir, h["file"])
     env = dict(os.environ, AFL_USE_ASAN="1", AFL_QUIET="1")
-    sh(["afl-clang-fast", *CFLAGS, *extra, *inc, hfile, *srcs, *spec["libs"], "-lm", "-o", os.path.join(out, "fz")],
-       env=env)
-    sh(["clang", *CFLAGS, "-fsanitize=address,undefined", *extra, *inc, hfile, *srcs, *spec["libs"], "-lm",
-        "-o", os.path.join(out, "rp")])
-    sh(["clang", *CFLAGS, "-fsanitize=address", "-fsanitize-recover=address", *extra, *inc, hfile, *srcs,
-        *spec["libs"], "-lm", "-o", os.path.join(out, "rr")])
+    run(["afl-clang-fast", *CFLAGS, *extra, *inc, hfile, *srcs, *spec["libs"], "-lm", "-o", os.path.join(out, "fz")],
+        env=env)
+    run(["clang", *CFLAGS, "-fsanitize=address,undefined", *extra, *inc, hfile, *srcs, *spec["libs"], "-lm",
+         "-o", os.path.join(out, "rp")])
+    run(["clang", *CFLAGS, "-fsanitize=address", "-fsanitize-recover=address", *extra, *inc, hfile, *srcs,
+         *spec["libs"], "-lm", "-o", os.path.join(out, "rr")])
 
 
-def seeds(spec, h, src, hdir, base, out):
+def make_seeds(h, src, hdir, base, out):
     sdir = os.path.join(out, "seeds_all")
     tmp = os.path.join(out, "tmp")
     shutil.rmtree(sdir, ignore_errors=True)
@@ -121,7 +116,7 @@ def seeds(spec, h, src, hdir, base, out):
     else:
         v = {"src": src, "h": hdir, "base": base, "out": sdir, "tmp": tmp}
         os.makedirs(sdir)
-        sh(fill(h["seeds"], **v), stdout=subprocess.DEVNULL)
+        run(fill(h["seeds"], **v), stdout=subprocess.DEVNULL)
         if "seeds_dir" in h:
             shutil.rmtree(sdir, ignore_errors=True)
             shutil.copytree(fill(h["seeds_dir"], **v), sdir)
@@ -129,7 +124,7 @@ def seeds(spec, h, src, hdir, base, out):
 
 
 def vet(out):
-    """Keep seeds that the AFL binary runs without crashing or hanging (dropped = crashed or hung)."""
+    # keep the seeds the AFL binary runs without crashing or hanging
     good = os.path.join(out, "seeds")
     shutil.rmtree(good, ignore_errors=True)
     os.makedirs(good)
@@ -154,7 +149,7 @@ def vet(out):
 
 
 def token_bytes(t):
-    """LLM dictionary token -> bytes. Accepts AFL escape text ("\\x9f") and chars U+0000-U+00FF as raw bytes."""
+    # LLM tokens come as AFL escape text ("\x9f") or as chars U+0000-U+00FF meaning raw bytes
     if "\\x" in t:
         try:
             t = t.encode("latin-1").decode("unicode_escape")
@@ -167,10 +162,9 @@ def write_dict(spec, hdir, tokens, out):
     lines = []
     if spec.get("dict"):
         with open(os.path.join(hdir, spec["dict"])) as f:
-            lines += [l.rstrip("\n") for l in f if l.strip() and not l.startswith("#")]
+            lines += [line.rstrip("\n") for line in f if line.strip() and not line.startswith("#")]
     for i, t in enumerate(tokens or []):
-        b = token_bytes(t)
-        b = b[:64]
+        b = token_bytes(t)[:64]
         if b:
             lines.append(f'llm{i:03d}="' + "".join(f"\\x{c:02x}" for c in b) + '"')
     if not lines:
@@ -179,6 +173,32 @@ def write_dict(spec, hdir, tokens, out):
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
     return path
+
+
+def build_one(args, spec, h, triage, src, hdir, base):
+    out = os.path.join(args.work, "fuzz", h["name"])
+    print(f"[*] building {h['name']} ({h['file']})", flush=True)
+    try:
+        build(spec, h, src, hdir, out)
+    except subprocess.CalledProcessError as e:
+        print(f"[*] {h['name']}: build failed, skipped ({e})")
+        return None
+    try:
+        make_seeds(h, src, hdir, base, out)
+    except subprocess.CalledProcessError as e:
+        print(f"[*] {h['name']}: seed generation failed, skipped ({e})")
+        return None
+    kept, dropped = vet(out)
+    d = write_dict(spec, hdir, triage.get("dictionary_tokens"), out)
+    info = {"name": h["name"], "file": f"harnesses/{args.target}/{h['file']}", "cflags": h.get("cflags", []),
+            "seeds": kept, "seeds_dropped": dropped, "dict": bool(d)}
+    with open(os.path.join(out, "harness.json"), "w") as f:
+        json.dump(info, f, indent=1)
+    print(f"[+] {h['name']}: built, {kept} seeds ({dropped} dropped)")
+    if not kept:
+        print(f"[*] {h['name']}: no clean seeds, skipped")
+        return None
+    return info
 
 
 def main():
@@ -191,54 +211,33 @@ def main():
     ap.add_argument("--plan", required=True)
     ap.add_argument("--select", default="auto", help="auto (LLM fuzz targets), all, or a comma list of names")
     ap.add_argument("--max", type=int, default=0, help="at most this many harnesses (0 = no limit)")
-    a = ap.parse_args()
+    args = ap.parse_args()
 
-    spec = TARGETS[a.target]
-    hdir = os.path.join(ROOT, "harnesses", a.target)
-    with open(a.triage) as f:
+    spec = TARGETS[args.target]
+    hdir = os.path.join(ROOT, "harnesses", args.target)
+    with open(args.triage) as f:
         triage = json.load(f)
-    with open(a.compact) as f:
+    with open(args.compact) as f:
         compact = json.load(f)
-    rows, names = select(spec, triage, compact, a.select, a.max)
-    print(f"[*] harness stage {a.target}: selected {', '.join(names)}")
+    rows, names = select(spec, triage, compact, args.select, args.max)
+    print(f"[*] harness stage {args.target}: selected {', '.join(names)}")
 
-    src = os.path.join(a.work, "src")
-    prepare(spec, a.checkout, src)
-    base = os.path.join(a.work, "seeds_base")
+    src = os.path.join(args.work, "src")
+    prepare(spec, args.checkout, src)
+    base = os.path.join(args.work, "seeds_base")
     shutil.rmtree(base, ignore_errors=True)
-    sh(fill(spec["base_seeds"], src=src, h=hdir, base=base), stdout=subprocess.DEVNULL)
+    run(fill(spec["base_seeds"], src=src, h=hdir, base=base), stdout=subprocess.DEVNULL)
 
     built = []
     for h in spec["harnesses"]:
-        if h["name"] not in names:
-            continue
-        out = os.path.join(a.work, "fuzz", h["name"])
-        print(f"[*] building {h['name']} ({h['file']})", flush=True)
-        try:
-            build(spec, h, src, hdir, out)
-        except subprocess.CalledProcessError as e:
-            print(f"[!] {h['name']}: build failed ({e})")
-            continue
-        try:
-            seeds(spec, h, src, hdir, base, out)
-        except subprocess.CalledProcessError as e:
-            print(f"[!] {h['name']}: seed generation failed ({e})")
-            continue
-        kept, dropped = vet(out)
-        d = write_dict(spec, hdir, triage.get("dictionary_tokens"), out)
-        info = {"name": h["name"], "file": f"harnesses/{a.target}/{h['file']}", "cflags": h.get("cflags", []),
-                "seeds": kept, "seeds_dropped": dropped, "dict": bool(d)}
-        with open(os.path.join(out, "harness.json"), "w") as f:
-            json.dump(info, f, indent=1)
-        print(f"[+] {h['name']}: built, {kept} seeds ({dropped} dropped)")
-        if kept:
-            built.append(info)
-        else:
-            print(f"[!] {h['name']}: no clean seeds, skipped")
-    plan = {"target": a.target, "selection": a.select, "scores": rows, "selected": names, "built": built}
-    with open(a.plan, "w") as f:
+        if h["name"] in names:
+            info = build_one(args, spec, h, triage, src, hdir, base)
+            if info:
+                built.append(info)
+    plan = {"target": args.target, "selection": args.select, "scores": rows, "selected": names, "built": built}
+    with open(args.plan, "w") as f:
         json.dump(plan, f, indent=1)
-    print(f"[+] harness stage: {len(built)}/{len(names)} harnesses ready -> {a.plan}")
+    print(f"[+] harness stage: {len(built)}/{len(names)} harnesses ready -> {args.plan}")
 
 
 if __name__ == "__main__":

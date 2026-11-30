@@ -1,11 +1,8 @@
-"""Stage 4: run AFL++ on one built harness for a fixed time budget.
-
-The orchestrator starts one locked-down container per harness (no network, non-root, no
-capabilities, CPU and memory caps) with only that harness's directory mounted writable.
-
-Usage: python3 -m pipeline.fuzz HARNESS_DIR SECONDS
-  HARNESS_DIR/fz, seeds/, afl.dict (optional)  ->  HARNESS_DIR/out/default/..., stats.json
-"""
+# stage 4: one AFL++ run on one built harness for a fixed time budget
+# main.py starts it in a locked-down container (no network, no capabilities, cpu/memory caps)
+# with only the harness folder writable
+# usage: python3 -m pipeline.fuzz HARNESS_DIR SECONDS
+#   reads HARNESS_DIR/fz, seeds/, afl.dict (optional); writes HARNESS_DIR/out/, afl.log, stats.json
 import json
 import os
 import shutil
@@ -22,18 +19,26 @@ KEYS = ("run_time", "execs_done", "execs_per_sec", "corpus_count", "saved_crashe
         "bitmap_cvg", "edges_found", "time_wo_finds")
 
 
-def stats(out):
-    d = {}
+def read_stats(out):
+    stats = {}
     try:
         with open(os.path.join(out, "default", "fuzzer_stats")) as f:
             for line in f:
                 k, _, v = line.partition(":")
                 k, v = k.strip(), v.strip()
                 if k in KEYS:
-                    d[k] = float(v.rstrip("%")) if v.replace(".", "", 1).rstrip("%").isdigit() else v
+                    stats[k] = float(v.rstrip("%")) if v.replace(".", "", 1).rstrip("%").isdigit() else v
     except OSError:
         pass
-    return d
+    return stats
+
+
+def harness_name(hdir):
+    try:
+        with open(os.path.join(hdir, "harness.json")) as f:
+            return json.load(f)["name"]
+    except (OSError, KeyError, ValueError):
+        return os.path.basename(hdir.rstrip("/"))
 
 
 def main():
@@ -44,24 +49,21 @@ def main():
     if os.path.exists(os.path.join(hdir, "afl.dict")):
         cmd += ["-x", os.path.join(hdir, "afl.dict")]
     cmd += ["--", os.path.join(hdir, "fz")]
-    try:
-        with open(os.path.join(hdir, "harness.json")) as f:
-            name = json.load(f)["name"]
-    except (OSError, KeyError, ValueError):
-        name = os.path.basename(hdir.rstrip("/"))
+    name = harness_name(hdir)
     print(f"[*] fuzzing {name} for {secs}s", flush=True)
     t0 = time.time()
     with open(os.path.join(hdir, "afl.log"), "wb") as log:
         rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, **ENV)).returncode
-    s = stats(out)
-    s.update({"harness": name, "budget_s": secs, "wall_s": round(time.time() - t0, 1), "afl_rc": rc})
-    if not s.get("execs_done"):
+    stats = read_stats(out)
+    stats.update({"harness": name, "budget_s": secs, "wall_s": round(time.time() - t0, 1), "afl_rc": rc})
+    if not stats.get("execs_done"):
         with open(os.path.join(hdir, "afl.log"), errors="replace") as f:
-            s["error"] = f.read()[-1500:]
+            stats["error"] = f.read()[-1500:]
     with open(os.path.join(hdir, "stats.json"), "w") as f:
-        json.dump(s, f, indent=1)
-    print(f"[+] {name}: {int(s.get('execs_done', 0))} execs, {int(s.get('saved_crashes', 0))} crashes", flush=True)
-    sys.exit(0 if s.get("execs_done") else 1)
+        json.dump(stats, f, indent=1)
+    print(f"[+] {name}: {int(stats.get('execs_done', 0))} execs, {int(stats.get('saved_crashes', 0))} crashes",
+          flush=True)
+    sys.exit(0 if stats.get("execs_done") else 1)
 
 
 if __name__ == "__main__":

@@ -1,14 +1,10 @@
-# One image, several containers: main.py starts each pipeline stage in its own
-# container from this image, with only the permissions that stage needs
-# (static analysis: network to clone the target; LLM triage: network for the API;
-# harness builds, fuzzing and crash replay: no network, non-root, all capabilities dropped;
-# fuzzing also gets a read-only root, CPU/memory/process caps and one writable directory).
+# one image, one container per stage: main.py gives each stage only what it needs
+# sa and llm get network (clone, api), harness/fuzz/crashes get none, run as non-root, drop all caps
+# fuzz also gets a read-only root, cpu/memory/pid caps and one writable dir
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
-# AFL++ 4.09c from Ubuntu noble is built against LLVM 17. It needs the LLVM 17
-# sanitizer runtimes (libclang-rt-17-dev) and lld-17 to link -fsanitize=address
-# binaries; without them ASan builds fail to link.
+# afl++ 4.09c on noble is built against llvm 17, asan binaries need libclang-rt-17-dev and lld-17 to link
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-pip git curl unzip ca-certificates file xxd \
         clang-17 llvm-17 lld-17 libclang-rt-17-dev \
@@ -39,7 +35,7 @@ RUN mkdir -p $HOME \
     && mkdir -m 777 /codeql \
     && git config --system safe.directory '*'
 
-# Fail the build early if the fuzzing toolchain can't produce an ASan binary.
+# fail the build early if the toolchain can't make an asan binary
 RUN echo 'int main(int c,char**v){char b[4];return b[c];}' > /tmp/t.c \
     && AFL_QUIET=1 AFL_USE_ASAN=1 afl-clang-fast -g /tmp/t.c -o /tmp/t \
     && rm -f /tmp/t /tmp/t.c && afl-fuzz -h 2>&1 | head -1

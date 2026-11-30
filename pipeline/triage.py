@@ -1,16 +1,7 @@
-"""Stage 2: LLM triage of static-analysis candidates.
-
-Input : compact view (pipeline/compact.py output)
-Output: triage.json  {mode, model, replicas, candidates[...], fuzz_targets[...], dictionary_tokens[...]}
-
-Modes
-  api      : call the Anthropic Messages API (needs ANTHROPIC_API_KEY). N replicas, majority vote.
-  recorded : copy a previously recorded verdict file (recorded/<target>/triage.json), so the
-             pipeline runs end to end without a key. The file says how it was produced.
-  auto     : api when ANTHROPIC_API_KEY is set, else recorded.
-
-Usage: python3 -m pipeline.triage compact.json out.json --target NAME [--mode auto] [--replicas 3]
-"""
+# stage 2: LLM triage of the compact view -> triage.json (verdict per candidate, fuzz targets, dictionary tokens)
+# modes: api calls the Anthropic Messages API (needs ANTHROPIC_API_KEY), N replicas and a majority vote;
+# recorded copies recorded/<target>/triage.json so the pipeline runs without a key; auto picks api when the key is set
+# usage: python3 -m pipeline.triage compact.json out.json --target NAME [--mode auto] [--replicas 3]
 import argparse
 import collections
 import json
@@ -20,7 +11,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-DEFAULT_MODEL = os.environ.get("LLMFUZZ_MODEL", "claude-sonnet-5-5")
+MODEL = os.environ.get("LLMFUZZ_MODEL", "claude-sonnet-5-5")
 
 SCHEMA = {
     "type": "object",
@@ -57,9 +48,11 @@ def user_message(view, target):
 
 
 def call_api(view, target, model, effort):
-    import anthropic  # imported here so recorded mode needs no SDK
+    # imported here so recorded mode doesn't need the SDK
+    import anthropic
     client = anthropic.Anthropic()
-    system = open(os.path.join(HERE, "prompts", "triage.md")).read()
+    with open(os.path.join(HERE, "prompts", "triage.md")) as f:
+        system = f.read()
     with client.messages.stream(
         model=model,
         max_tokens=64000,
@@ -77,30 +70,57 @@ def call_api(view, target, model, effort):
 
 
 def vote(replies):
-    """Majority vote per candidate; fuzz-target priority = mean over replicas that named it."""
+    # majority verdict per candidate; a fuzz target's priority is its mean over all replicas
     by_id = collections.defaultdict(list)
     for r in replies:
         for c in r["candidates"]:
             by_id[c["candidate_id"]].append(c)
     cands = []
-    for cid, cs in by_id.items():
+    for cs in by_id.values():
         verdicts = collections.Counter(c["verdict"] for c in cs)
         v, n = verdicts.most_common(1)[0]
         reach = sum(c["reachable_from_input"] for c in cs) * 2 > len(cs)
         best = next(c for c in cs if c["verdict"] == v)
         cands.append(dict(best, verdict=v, reachable_from_input=reach,
                           agreement=round(n / len(replies), 2), votes=dict(verdicts)))
-    tgt = collections.defaultdict(list)
+    prio = collections.defaultdict(list)
     why = {}
     for r in replies:
         for t in r["fuzz_targets"]:
-            tgt[t["function"]].append(t["priority"])
+            prio[t["function"]].append(t["priority"])
             why.setdefault(t["function"], t["why"])
     targets = [{"function": f, "priority": round(sum(p) / len(replies), 2), "named_by": len(p), "why": why[f]}
-               for f, p in tgt.items()]
+               for f, p in prio.items()]
     targets.sort(key=lambda t: -t["priority"])
-    toks = list(dict.fromkeys(t for r in replies for t in r["dictionary_tokens"]))
-    return cands, targets, toks
+    tokens = list(dict.fromkeys(t for r in replies for t in r["dictionary_tokens"]))
+    return cands, targets, tokens
+
+
+def recorded(args):
+    path = args.recorded or os.path.join(ROOT, "recorded", args.target, "triage.json")
+    if not os.path.exists(path):
+        sys.exit(f"no ANTHROPIC_API_KEY and no recorded verdicts at {path}")
+    with open(path) as f:
+        out = json.load(f)
+    out["mode"] = "recorded"
+    out["recorded_from"] = os.path.relpath(path, ROOT)
+    print(f"[*] llm triage: using recorded verdicts {out['recorded_from']} ({out.get('produced_by', 'unknown origin')})")
+    return out
+
+
+def api(args, view):
+    replies, usage = [], []
+    for i in range(args.replicas):
+        t0 = time.time()
+        r, u = call_api(view, args.target, args.model, args.effort)
+        replies.append(r)
+        usage.append(dict(u, seconds=round(time.time() - t0, 1)))
+        print(f"[*] llm triage: replica {i + 1}/{args.replicas} done ({u['output_tokens']} output tokens)")
+    cands, targets, tokens = vote(replies)
+    return {"mode": "api", "model": args.model, "effort": args.effort, "replicas": args.replicas,
+            "produced_by": f"pipeline.triage api mode, {args.replicas} replicas, majority vote",
+            "usage": usage, "candidates": cands, "fuzz_targets": targets,
+            "dictionary_tokens": tokens, "raw_replies": replies}
 
 
 def main():
@@ -110,43 +130,21 @@ def main():
     ap.add_argument("--target", required=True, help="target name, e.g. mxml")
     ap.add_argument("--mode", choices=["auto", "api", "recorded"], default=os.environ.get("LLMFUZZ_LLM_MODE", "auto"))
     ap.add_argument("--replicas", type=int, default=int(os.environ.get("LLMFUZZ_REPLICAS", "3")))
-    ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--model", default=MODEL)
     ap.add_argument("--effort", default=os.environ.get("LLMFUZZ_EFFORT", "high"))
     ap.add_argument("--recorded", help="recorded triage file (default recorded/<target>/triage.json)")
-    a = ap.parse_args()
-    mode = a.mode
+    args = ap.parse_args()
+    mode = args.mode
     if mode == "auto":
         mode = "api" if os.environ.get("ANTHROPIC_API_KEY") else "recorded"
 
-    with open(a.compact) as f:
+    with open(args.compact) as f:
         view = json.load(f)
-
-    if mode == "recorded":
-        path = a.recorded or os.path.join(ROOT, "recorded", a.target, "triage.json")
-        if not os.path.exists(path):
-            sys.exit(f"[!] no ANTHROPIC_API_KEY and no recorded verdicts at {path}")
-        with open(path) as f:
-            out = json.load(f)
-        out["mode"] = "recorded"
-        out["recorded_from"] = os.path.relpath(path, ROOT)
-        print(f"[*] llm triage: using recorded verdicts {out['recorded_from']} ({out.get('produced_by', 'unknown origin')})")
-    else:
-        replies, usage = [], []
-        for i in range(a.replicas):
-            t0 = time.time()
-            r, u = call_api(view, a.target, a.model, a.effort)
-            replies.append(r)
-            usage.append(dict(u, seconds=round(time.time() - t0, 1)))
-            print(f"[*] llm triage: replica {i + 1}/{a.replicas} done ({u['output_tokens']} output tokens)")
-        cands, targets, toks = vote(replies)
-        out = {"mode": "api", "model": a.model, "effort": a.effort, "replicas": a.replicas,
-               "produced_by": f"pipeline.triage api mode, {a.replicas} replicas, majority vote",
-               "usage": usage, "candidates": cands, "fuzz_targets": targets,
-               "dictionary_tokens": toks, "raw_replies": replies}
-    with open(a.out, "w") as f:
+    out = recorded(args) if mode == "recorded" else api(args, view)
+    with open(args.out, "w") as f:
         json.dump(out, f, indent=1)
     n = collections.Counter(c["verdict"] for c in out["candidates"])
-    print(f"[+] llm triage ({out['mode']}): {dict(n)}; {len(out['fuzz_targets'])} fuzz targets -> {a.out}")
+    print(f"[+] llm triage ({out['mode']}): {dict(n)}; {len(out['fuzz_targets'])} fuzz targets -> {args.out}")
 
 
 if __name__ == "__main__":
