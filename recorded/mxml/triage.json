@@ -1,0 +1,420 @@
+{
+ "target": "mxml",
+ "run": "mxml-v4.0.6",
+ "input": "results/mxml-v4.0.6/compact.json",
+ "produced_by": "Claude in a Claude Code session, one pass following pipeline/prompts/triage.md over the compact view; recorded so the pipeline runs without an API key (not produced by the api mode of pipeline.triage)",
+ "date": "2026-11-30",
+ "candidates": [
+  {
+   "candidate_id": "C001",
+   "function": "mxml_write_node",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "null-deref",
+   "reasoning": "Reached on save after a document is loaded (load/save round trip). The three null-assigned-then-dereferenced hits on next (lines 2008, 2049, 2051) sit in the tree walk and cannot be ruled out from the excerpt; the memmove at 2115 moves the strlen+1 tail inside the same string and is bounded."
+  },
+  {
+   "candidate_id": "C002",
+   "function": "mxmlNewCDATAf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style constructor: the format is the caller's argument by API design, not document bytes, and vsnprintf writes into a fixed buffer bounded by sizeof(buffer) before _mxml_strcopy; nothing from a parsed document reaches the format."
+  },
+  {
+   "candidate_id": "C003",
+   "function": "mxmlNewCommentf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style constructor: the format is the caller's argument by API design, not document bytes, and vsnprintf writes into a fixed buffer bounded by sizeof(buffer) before _mxml_strcopy; nothing from a parsed document reaches the format."
+  },
+  {
+   "candidate_id": "C004",
+   "function": "mxmlNewDeclarationf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style constructor: the format is the caller's argument by API design, not document bytes, and vsnprintf writes into a fixed buffer bounded by sizeof(buffer) before _mxml_strcopy; nothing from a parsed document reaches the format."
+  },
+  {
+   "candidate_id": "C005",
+   "function": "mxmlNewDirectivef",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style constructor: the format is the caller's argument by API design, not document bytes, and vsnprintf writes into a fixed buffer bounded by sizeof(buffer) before _mxml_strcopy; nothing from a parsed document reaches the format."
+  },
+  {
+   "candidate_id": "C006",
+   "function": "mxmlNewOpaquef",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style constructor: the format is the caller's argument by API design, not document bytes, and vsnprintf writes into a fixed buffer bounded by sizeof(buffer) before _mxml_strcopy; nothing from a parsed document reaches the format."
+  },
+  {
+   "candidate_id": "C007",
+   "function": "mxmlNewTextf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style constructor: the format is the caller's argument by API design, not document bytes, and vsnprintf writes into a fixed buffer bounded by sizeof(buffer) before _mxml_strcopy; nothing from a parsed document reaches the format."
+  },
+  {
+   "candidate_id": "C008",
+   "function": "mxmlElementSetAttrf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Format string is the caller's argument, vsnprintf is bounded by sizeof(buffer), and the copy is freed if mxml_set_attr fails; the parser does not use this printf variant."
+  },
+  {
+   "candidate_id": "C009",
+   "function": "_mxml_error",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Called from parse error paths, but callers pass literal format strings (e.g. 'Unable to expand string buffer to %lu bytes.') with input only as arguments; vsnprintf output is bounded and handed to the error callback or stderr."
+  },
+  {
+   "candidate_id": "C010",
+   "function": "mxmlSetCDATAf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style setter: format comes from the calling program, vsnprintf is bounded by sizeof(buffer), and the old string is freed only after the new copy succeeds; the parser does not call this, so untrusted input cannot reach it."
+  },
+  {
+   "candidate_id": "C011",
+   "function": "mxmlSetCommentf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style setter: format comes from the calling program, vsnprintf is bounded by sizeof(buffer), and the old string is freed only after the new copy succeeds; the parser does not call this, so untrusted input cannot reach it."
+  },
+  {
+   "candidate_id": "C012",
+   "function": "mxmlSetDeclarationf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style setter: format comes from the calling program, vsnprintf is bounded by sizeof(buffer), and the old string is freed only after the new copy succeeds; the parser does not call this, so untrusted input cannot reach it."
+  },
+  {
+   "candidate_id": "C013",
+   "function": "mxmlSetDirectivef",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style setter: format comes from the calling program, vsnprintf is bounded by sizeof(buffer), and the old string is freed only after the new copy succeeds; the parser does not call this, so untrusted input cannot reach it."
+  },
+  {
+   "candidate_id": "C014",
+   "function": "mxmlSetOpaquef",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style setter: format comes from the calling program, vsnprintf is bounded by sizeof(buffer), and the old string is freed only after the new copy succeeds; the parser does not call this, so untrusted input cannot reach it."
+  },
+  {
+   "candidate_id": "C015",
+   "function": "mxmlSetTextf",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Printf-style setter: format comes from the calling program, vsnprintf is bounded by sizeof(buffer), and the old string is freed only after the new copy succeeds; the parser does not call this, so untrusted input cannot reach it."
+  },
+  {
+   "candidate_id": "C016",
+   "function": "mxml_strtod",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "stack-buffer-overflow",
+   "reasoning": "Real-number text from the document is copied into the fixed temp buffer when values are loaded as MXML_TYPE_REAL. The decimal-point memcpy is checked with <=, which allows filling temp to the very end and leaves no room for a terminator; the digit-copy loops (1830-1856) are not shown, so an off-by-one on long numbers cannot be ruled out."
+  },
+  {
+   "candidate_id": "C017",
+   "function": "mxmlFindPath",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "The path is a caller-supplied search string, not document data, and the memcpy at 125 is preceded by a check that pathsep - path < sizeof(element), leaving room for the NUL written at 126."
+  },
+  {
+   "candidate_id": "C018",
+   "function": "mxml_io_cb_string",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Write callback for mxmlSaveString: the branch at 1969-1970 returns when there is no room, and remaining = bufsize - used - 1 clamps bytes before the memcpy, so output from a loaded document cannot overrun the caller's buffer."
+  },
+  {
+   "candidate_id": "C019",
+   "function": "mxmlElementClearAttr",
+   "verdict": "likely_bug",
+   "reachable_from_input": false,
+   "bug_class": "double-free",
+   "reasoning": "When the last attribute is removed, attrs is freed at line 60 but the excerpt shows no reset to NULL before return; num_attrs is then 0, so a later mxml_set_attr realloc()s the freed pointer (0 % MXML_ALLOC_SIZE == 0) and mxml_free/mxmlDelete frees it again. Only reachable through the attribute API after parsing, not from document bytes alone."
+  },
+  {
+   "candidate_id": "C020",
+   "function": "mxml_read_cb_string",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Read callback for mxmlLoadString: bytes is clamped by the size arithmetic at 1800 to what is left in the source string and copied only when > 0, so the memcpy reads within the caller's string and writes within the parser's request size."
+  },
+  {
+   "candidate_id": "C021",
+   "function": "mxml_load_data",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "The main parser loop that every load entry point reaches with raw document bytes: 46 hotspots including buffer growth, 16 frees on error and close-tag paths, and callback-driven node typing. Mismatched close tags, entities and errors mid-node all hit free/cleanup paths that cannot be checked from the excerpt."
+  },
+  {
+   "candidate_id": "C022",
+   "function": "mxmlLoadFd",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Thin wrapper that checks fd and passes it straight to mxml_load_data; the risk lives in mxml_load_data."
+  },
+  {
+   "candidate_id": "C023",
+   "function": "mxmlLoadFile",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Thin wrapper that checks fp and passes it straight to mxml_load_data; the risk lives in mxml_load_data."
+  },
+  {
+   "candidate_id": "C024",
+   "function": "mxmlLoadFilename",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Opens the file, calls mxml_load_data and closes it; no memory operations of its own."
+  },
+  {
+   "candidate_id": "C025",
+   "function": "mxmlLoadIO",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Checks io_cb and calls mxml_load_data; no memory operations of its own."
+  },
+  {
+   "candidate_id": "C026",
+   "function": "index_sort",
+   "verdict": "possible",
+   "reachable_from_input": false,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Quicksort over ind->nodes with templ/tempr indices moved inside loops and swaps at 400-410; an off-by-one in the partition scan would read or write past the array. Node order comes from a parsed document only when the program builds an index over it, which the parsing API does not do."
+  },
+  {
+   "candidate_id": "C027",
+   "function": "mxml_parse_element",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Parses attribute names and values from the document into name/value buffers that start at 64 bytes and grow through mxml_add_char; 5 free sites on error paths (e.g. 1501, 1723-1732) are hit by malformed attributes, quotes and EOF mid-tag, so overflow or double free on an error path cannot be ruled out."
+  },
+  {
+   "candidate_id": "C028",
+   "function": "mxml_free",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Frees each node's strings by type when a loaded tree is deleted; the switch matches node->type, so it is safe as long as callers keep attrs and num_attrs consistent. It is where the C019 dangling attrs pointer would be freed a second time."
+  },
+  {
+   "candidate_id": "C029",
+   "function": "mxml_add_char",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Every character of names, values and text goes through here; the buffer doubles below 1024 and then grows by 1024, and a character is written as up to 4 UTF-8 bytes. The growth trigger is not in the excerpt, so a multi-byte character landing at the buffer end on long tokens cannot be ruled out."
+  },
+  {
+   "candidate_id": "C030",
+   "function": "mxmlIndexFind",
+   "verdict": "possible",
+   "reachable_from_input": false,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Binary search sets last = num_nodes - 1 and then reads ind->nodes[first/last/current] at 154-173; with an empty index or a single node the reads past the loop depend on guards not shown. Only reachable when the program builds an index."
+  },
+  {
+   "candidate_id": "C031",
+   "function": "mxmlIndexNew",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Standard grow-by-MXML_ALLOC_SIZE realloc with the capacity checked before each append and cleanup on failure; driven by tree size, not reachable from the parsing API alone."
+  },
+  {
+   "candidate_id": "C032",
+   "function": "mxmlSaveFd",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Wrapper around mxml_write_node plus a trailing newline write; no memory operations of its own."
+  },
+  {
+   "candidate_id": "C033",
+   "function": "mxmlSaveFile",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Wrapper around mxml_write_node plus putc; no memory operations of its own."
+  },
+  {
+   "candidate_id": "C034",
+   "function": "mxmlSaveFilename",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Opens the file and calls mxml_write_node; no memory operations of its own."
+  },
+  {
+   "candidate_id": "C035",
+   "function": "mxmlSaveIO",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Checks arguments and calls mxml_write_node; no memory operations of its own."
+  },
+  {
+   "candidate_id": "C036",
+   "function": "_mxml_entity_value",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "integer-overflow",
+   "reasoning": "Entity names from the document (&...;) reach here; numeric entities are converted with (int)strtol with no range check visible, so &#99999999999; or &#x110000; give out-of-range or negative code points that are then encoded by mxml_add_char, whose handling of such values is not shown."
+  },
+  {
+   "candidate_id": "C037",
+   "function": "mxml_getc",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Decodes UTF-8/UTF-16 from the input into an int using fixed offsets in a small local buffer; the surrogate check at 755 wrongly rejects 0xDFFF (a logic error, not a memory one), and the value assembled is bounded to 0x10FFFF+."
+  },
+  {
+   "candidate_id": "C038",
+   "function": "mxml_write_string",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Escapes text on save; fragment lengths are pointer differences within the same NUL-terminated string and entity lengths come from strlen of fixed entity names."
+  },
+  {
+   "candidate_id": "C039",
+   "function": "mxml_set_attr",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "use-after-free",
+   "reasoning": "Called by the parser for each attribute; it grows attrs only when num_attrs % MXML_ALLOC_SIZE == 0, which is safe from the parser alone, but is the realloc that reuses a freed attrs pointer after mxmlElementClearAttr removes the last attribute (C019)."
+  },
+  {
+   "candidate_id": "C040",
+   "function": "mxml_read_cb_fd",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "read() into the parser's buffer with the parser's requested size, retried on EINTR/EAGAIN; no size arithmetic of its own."
+  }
+ ],
+ "fuzz_targets": [
+  {
+   "function": "mxml_load_data",
+   "priority": 5,
+   "why": "Core parser reached by every load entry point; drive with mxmlLoadString over arbitrary bytes, many free and cleanup paths."
+  },
+  {
+   "function": "mxml_parse_element",
+   "priority": 5,
+   "why": "Attribute parsing with growable name/value buffers and several free-on-error paths, all fed directly by document bytes."
+  },
+  {
+   "function": "mxml_add_char",
+   "priority": 4,
+   "why": "Buffer growth for every token; long names, values and multi-byte UTF-8 characters at the growth boundary stress it."
+  },
+  {
+   "function": "_mxml_entity_value",
+   "priority": 4,
+   "why": "Numeric entities convert unchecked strtol results to code points; out-of-range and negative values flow into mxml_add_char."
+  },
+  {
+   "function": "mxmlElementClearAttr",
+   "priority": 4,
+   "why": "Concrete dangling attrs pointer after the last attribute is cleared; needs an API-sequence harness (load, clear all attributes, set one, delete) to trigger the double free."
+  },
+  {
+   "function": "mxml_write_node",
+   "priority": 3,
+   "why": "Load-then-save round trip reaches the NULL-next hits in the tree walk and the real-number locale path."
+  },
+  {
+   "function": "mxml_set_attr",
+   "priority": 3,
+   "why": "Duplicate and many (>= MXML_ALLOC_SIZE) attributes exercise the realloc growth and replace paths; also the sink of the ClearAttr bug."
+  },
+  {
+   "function": "mxml_strtod",
+   "priority": 3,
+   "why": "Long real numbers into a fixed stack buffer; needs loading with MXML_TYPE_REAL."
+  },
+  {
+   "function": "mxml_getc",
+   "priority": 3,
+   "why": "UTF-16 BOMs, surrogate pairs and truncated UTF-8 sequences reach the decoder and feed odd code points downstream."
+  },
+  {
+   "function": "index_sort",
+   "priority": 2,
+   "why": "Index over a parsed document with many equal or reverse-sorted attribute values; needs an index-building harness."
+  },
+  {
+   "function": "mxmlIndexFind",
+   "priority": 2,
+   "why": "Binary search on empty and one-node indexes; needs an index-building harness."
+  }
+ ],
+ "dictionary_tokens": [
+  "<?xml",
+  "?>",
+  "version=\"1.0\"",
+  "encoding=\"UTF-8\"",
+  "<!--",
+  "-->",
+  "<![CDATA[",
+  "]]>",
+  "<!DOCTYPE",
+  "<!",
+  "</",
+  "/>",
+  "<a",
+  "<a b=\"c\">",
+  "=\"",
+  "='",
+  "&amp;",
+  "&lt;",
+  "&gt;",
+  "&quot;",
+  "&apos;",
+  "&#",
+  "&#x",
+  "&#x10FFFF;",
+  "&#x110000;",
+  "&#xD800;",
+  "&#99999999999;",
+  "&#-1;",
+  ";",
+  "﻿",
+  "1.5e308",
+  "-0.000001"
+ ]
+}

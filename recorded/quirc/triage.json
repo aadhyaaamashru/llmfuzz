@@ -1,0 +1,406 @@
+{
+ "candidates": [
+  {
+   "candidate_id": "C001",
+   "function": "record_qr_grid",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Capstones and regions come from flood-filling the attacker-controlled image; qr->align_region is only checked against a lower bound before indexing q->regions (F026), so an out-of-range region code would read past the regions array. The memcpy calls copy fixed-size points and are fine."
+  },
+  {
+   "candidate_id": "C002",
+   "function": "berlekamp_massey",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Syndromes from received codewords feed this loop, but the flagged memcpys copy fixed MAX_POLY-sized polynomials and C[i]/s[n-i] stay within L <= n; log/exp lookups are reduced modulo gf->p."
+  },
+  {
+   "candidate_id": "C003",
+   "function": "setup_qr_perspective",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "memcpy sizes are sizeof(struct quirc_point) into a local rect[4]; caps[] indices are capstone indices assigned by the library itself during grouping, not raw input values."
+  },
+  {
+   "candidate_id": "C004",
+   "function": "codestream_ecc",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "global-buffer-overflow",
+   "reasoning": "data->version (derived from the measured grid size) and data->ecc_level (from the format bits) index quirc_version_db and ver->ecc without a bound shown here; block counts and dst_offset derived from those table entries then drive writes into the codeword buffer. The memcpy of lb_ecc itself is fixed-size."
+  },
+  {
+   "candidate_id": "C005",
+   "function": "find_alignment_pattern",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Image-driven flood fill produces the region code that is only checked against a lower bound before indexing q->regions (F018); a code beyond the allocated region count would read out of bounds. The memcpy is a fixed-size point copy."
+  },
+  {
+   "candidate_id": "C006",
+   "function": "quirc_resize",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "The copy length is min(old, new) image size as the comment and code show, and the dimensions come from the API caller rather than from image bytes."
+  },
+  {
+   "candidate_id": "C007",
+   "function": "find_region_corners",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "rcode is a capstone region code already validated by the caller path; the memcpy copies a fixed-size quirc_point into psd.ref."
+  },
+  {
+   "candidate_id": "C008",
+   "function": "finder_scan",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Runs over each image row from attacker pixels, but the memmove shifts a fixed 4 elements within the 5-entry pb[] history and x is bounded by q->w."
+  },
+  {
+   "candidate_id": "C009",
+   "function": "find_other_corners",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "The element copy loop is bounded by the constant 4, matching the fixed-size scores and corners arrays in polygon_score_data."
+  },
+  {
+   "candidate_id": "C010",
+   "function": "find_best_rate",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo camera code negotiating a V4L2 frame rate with the local driver via ioctl; not part of the library's decoding API and the memcpy is a fixed struct copy."
+  },
+  {
+   "candidate_id": "C011",
+   "function": "mjpeg_decode_rgb32",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo MJPEG path fed by the local camera, not by the library API; the excerpt rejects frames whose image_height exceeds max_h before copying scanlines."
+  },
+  {
+   "candidate_id": "C012",
+   "function": "rotate_capstone",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Rotates a capstone's corners[4] by a best index chosen from j < 4; the memcpys copy fixed-size corner arrays."
+  },
+  {
+   "candidate_id": "C013",
+   "function": "setup_table",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo code copying constant Huffman tables (17 and 256 bytes) into libjpeg-allocated tables of exactly those sizes; no input involvement."
+  },
+  {
+   "candidate_id": "C014",
+   "function": "flush_old",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo hash of recently seen codes; the memcpy moves one fixed-size entry within d->codes while i < d->count."
+  },
+  {
+   "candidate_id": "C015",
+   "function": "quirc_flip",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "stack-buffer-overflow",
+   "reasoning": "Bit offset runs to code->size squared and is written into the fixed flipped.cell_bitmap with no check shown; if a code's size exceeds the largest version (177) the write leaves the bitmap. size originates from the grid measured on the image."
+  },
+  {
+   "candidate_id": "C016",
+   "function": "find_best_format",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo camera V4L2 format enumeration; fixed-size struct copy, unrelated to image decoding."
+  },
+  {
+   "candidate_id": "C017",
+   "function": "find_best_size",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo camera V4L2 frame size enumeration; fixed-size struct copy, unrelated to image decoding."
+  },
+  {
+   "candidate_id": "C018",
+   "function": "correct_block",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Reed-Solomon correction over attacker codewords, but the memset uses the constant MAX_POLY and the loop indexes gf256_exp[255 - i] with i < ecc->bs from the static version table."
+  },
+  {
+   "candidate_id": "C019",
+   "function": "eloc_poly",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Writes to omega[i + j] are guarded by i + j >= npar and j + 1 < MAX_POLY; npar comes from the static RS parameter table."
+  },
+  {
+   "candidate_id": "C020",
+   "function": "format_syndromes",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Format bits are read from the image, but all loops use the constants FORMAT_SYNDROMES and FORMAT_BITS and the exp index is reduced modulo 15."
+  },
+  {
+   "candidate_id": "C021",
+   "function": "block_syndromes",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "data[bs - j - 1] stays inside the block for j < bs and the exp index is reduced modulo 255; bs and npar come from the static table."
+  },
+  {
+   "candidate_id": "C022",
+   "function": "perspective_setup",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "float-cast-overflow",
+   "reasoning": "Capstone and alignment coordinates measured from the image feed the determinants; degenerate geometry makes wden/hden divide by zero, and the resulting inf/NaN coefficients propagate into later float-to-int conversions of sample coordinates (undefined behaviour rather than a direct memory write)."
+  },
+  {
+   "candidate_id": "C023",
+   "function": "otsu",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "histogram is indexed by a uint8_t pixel value and the pointer walk is bounded by num_pixels of the image buffer; division only becomes an issue for an empty image."
+  },
+  {
+   "candidate_id": "C024",
+   "function": "measure_grid_size",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "integer-overflow",
+   "reasoning": "ver is computed from float ratios of capstone distances measured on the image; extreme or NaN ratios give an out-of-range or undefined int conversion, and the excerpt does not show it being clamped to 1..40 before it becomes grid_size."
+  },
+  {
+   "candidate_id": "C025",
+   "function": "fitness_all",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "global-buffer-overflow",
+   "reasoning": "version = (qr->grid_size - 17) / 4 indexes quirc_version_db with no bound check visible, so a grid size measured outside the valid range (see measure_grid_size) would read past the version table and drive alignment-pattern loops from garbage."
+  },
+  {
+   "candidate_id": "C026",
+   "function": "jiggle_perspective",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "All loops are bounded by the constants 8, 16 and 5 over the fixed qr->c[8] and local adjustments[8] arrays."
+  },
+  {
+   "candidate_id": "C027",
+   "function": "test_grouping",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "stack-buffer-overflow",
+   "reasoning": "hlist.count++ and vlist.count++ append neighbours with no capacity check shown; the loop runs over every capstone found in the image, so an image with many capstones could overrun the neighbour lists if their capacity is smaller than the capstone limit."
+  },
+  {
+   "candidate_id": "C028",
+   "function": "yuyv_to_rgb32",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo pixel-format converter over camera frames sized by the driver; not reachable through the library API."
+  },
+  {
+   "candidate_id": "C029",
+   "function": "quirc_decode",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "global-buffer-overflow",
+   "reasoning": "Public decode entry point: reads format and data bits from the extracted grid and passes version/ecc level into codestream_ecc and decode_payload, the paths where table and payload bounds are least visible."
+  },
+  {
+   "candidate_id": "C030",
+   "function": "run_demo",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo main routine releasing resources once each on success and failure paths; no input parsing."
+  },
+  {
+   "candidate_id": "C031",
+   "function": "run_scanner",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo main routine releasing resources once each on success and failure paths; no input parsing."
+  },
+  {
+   "candidate_id": "C032",
+   "function": "quirc_end",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Public identification entry point that thresholds the image (otsu), scans rows (finder_scan) and groups capstones (test_grouping); it is the driver for the image-side candidates rather than a defect itself."
+  },
+  {
+   "candidate_id": "C033",
+   "function": "line_intersect",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Pure arithmetic on points with an explicit det == 0 check before dividing."
+  },
+  {
+   "candidate_id": "C034",
+   "function": "quirc_extract",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "buffer-overflow",
+   "reasoning": "Writes grid_size squared bits into code->cell_bitmap with no check shown that grid_size fits the bitmap; grid_size comes from the image-measured version. The index argument into q->grids is caller-supplied."
+  },
+  {
+   "candidate_id": "C035",
+   "function": "parse_size",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Demo command-line WxH parser over a NUL-terminated string."
+  },
+  {
+   "candidate_id": "C036",
+   "function": "decode_kanji",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "buffer-overflow",
+   "reasoning": "Character count and 13-bit values come from the attacker-controlled data stream; each character appends two bytes to data->payload via payload_len++ with no bound check visible in the loop, so a long kanji segment (or one following other segments) could write past the payload array."
+  },
+  {
+   "candidate_id": "C037",
+   "function": "perspective_unmap",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Float arithmetic with a possible divide-by-zero producing inf/NaN, but no memory access through the result here."
+  },
+  {
+   "candidate_id": "C038",
+   "function": "test_capstone",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Region counts are positive pixel counts from flood fill, so the division is safe; stone_reg->count * 100 would only overflow for images of tens of millions of pixels."
+  },
+  {
+   "candidate_id": "C039",
+   "function": "fitness_ring",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Passes computed cell coordinates to fitness_cell, which samples the image; the loop is bounded by radius * 2 with small constant radii."
+  },
+  {
+   "candidate_id": "C040",
+   "function": "quirc_destroy",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Frees each buffer once and explicitly skips freeing q->pixels when it aliases q->image."
+  }
+ ],
+ "fuzz_targets": [
+  {
+   "function": "decode_kanji",
+   "priority": 5,
+   "why": "Two payload bytes per stream-controlled character with no visible bound; reach with a kanji-mode segment in a decodable code."
+  },
+  {
+   "function": "fitness_all",
+   "priority": 5,
+   "why": "Indexes quirc_version_db by a version derived from image-measured grid size with no visible bound check."
+  },
+  {
+   "function": "codestream_ecc",
+   "priority": 4,
+   "why": "Version and ECC level from the image index static tables and drive codeword writes."
+  },
+  {
+   "function": "quirc_decode",
+   "priority": 4,
+   "why": "Public decode entry point leading to codestream_ecc and the payload decoders."
+  },
+  {
+   "function": "quirc_extract",
+   "priority": 4,
+   "why": "Writes grid_size squared bits into the fixed cell bitmap."
+  },
+  {
+   "function": "record_qr_grid",
+   "priority": 4,
+   "why": "Region index with only a lower-bound check before indexing q->regions."
+  },
+  {
+   "function": "measure_grid_size",
+   "priority": 3,
+   "why": "Float-derived version that may leave the valid 1..40 range."
+  },
+  {
+   "function": "test_grouping",
+   "priority": 3,
+   "why": "Neighbour list appends without a visible capacity check; reach with many finder-like patterns."
+  },
+  {
+   "function": "find_alignment_pattern",
+   "priority": 3,
+   "why": "Region code with only a lower-bound check before indexing q->regions."
+  },
+  {
+   "function": "quirc_flip",
+   "priority": 3,
+   "why": "Bitmap write bounded only by code->size."
+  },
+  {
+   "function": "quirc_end",
+   "priority": 3,
+   "why": "Identification entry point driving finder_scan and test_grouping over the image."
+  },
+  {
+   "function": "perspective_setup",
+   "priority": 2,
+   "why": "Degenerate geometry gives division by zero and NaN propagation (UBSan-class issue)."
+  }
+ ],
+ "dictionary_tokens": [
+  "\u0000",
+  "\u00ff",
+  "\u0000\u00ff\u0000\u0000\u0000\u00ff\u0000",
+  "\u0000\u0000\u00ff\u00ff\u0000\u0000\u0000\u0000\u0000\u0000\u00ff\u00ff\u0000\u0000",
+  "\u00ff\u00ff\u00ff\u00ff",
+  "\u0000\u0000\u0000\u0000",
+  "\u0000\u00ff",
+  "\u00ff\u0000",
+  "\u0080",
+  "@",
+  " ",
+  "\u0010",
+  "p"
+ ],
+ "target": "quirc",
+ "run": "quirc-f2e4271",
+ "input": "results/quirc-f2e4271/compact.json",
+ "produced_by": "Claude in a Claude Code session, one pass following pipeline/prompts/triage.md over the compact view; recorded so the pipeline runs without an API key (not produced by the api mode of pipeline.triage)",
+ "date": "2026-11-30"
+}
