@@ -16,8 +16,7 @@ RUN if [ "$TARGETARCH" = arm64 ]; then p=linux-arm64; else p=linux64; fi \
 ENV PATH=/opt/codeql:$PATH HOME=/home/llmfuzz LLMFUZZ_CONTAINER=1
 COPY static_analysis/codeql/qlpack.yml static_analysis/codeql/codeql-pack.lock.yml /tmp/qlpack/
 RUN mkdir -p $HOME \
-    && codeql pack download codeql/cpp-queries codeql/cpp-all \
-    && cd /tmp/qlpack && codeql pack install \
+    && cd /tmp/qlpack && codeql pack ci \
     && chmod -R a+rwX $HOME \
     && mkdir -m 777 /codeql \
     && git config --system safe.directory '*'
