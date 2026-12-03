@@ -1,0 +1,417 @@
+{
+ "target": "tinycbor",
+ "run": "tinycbor-v7.1",
+ "input": "results/tinycbor-v7.1/compact.json",
+ "produced_by": "Claude in a Claude Code session, one pass following pipeline/prompts/triage.md over the compact view; recorded so the pipeline runs without an API key (not produced by the api mode of pipeline.triage)",
+ "date": "2026-11-30",
+ "candidates": [
+  {
+   "candidate_id": "C001",
+   "function": "escape_text_string",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Text strings and stringified map keys from the CBOR input reach this JSON escaper via value_to_json/stringify_map_key; line 370 memcpy(buf + offset, start, codepointlen) copies an input-sized UTF-8 sequence with no capacity check visible in the excerpt, and the use-after-free hits on buf (338-375) suggest a realloc/free path that is later reused. stringify_map_key calls it with offsetp=NULL, so the flagged dereference-before-NULL-check of offsetp (F030) is also input-reachable."
+  },
+  {
+   "candidate_id": "C002",
+   "function": "main",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Command-line driver of the json2cbor tool, not the library parsing API; buffer = realloc(buffer, ...) only leaks on allocation failure and buffer[fsize] is written after an fread of at most fsize bytes, so the use-after-free hits look like false positives."
+  },
+  {
+   "candidate_id": "C003",
+   "function": "write_to_buffer",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Fallback open_memstream used when cbor_value_to_json stringifies non-string map keys; the memcpy at line 85 follows the grow step that reassigns ptr and b->alloc, so the use-after-free hit is a realloc false positive and the copy appears bounded by the new allocation."
+  },
+  {
+   "candidate_id": "C004",
+   "function": "value_to_json",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Central JSON dispatcher reached for every CBOR item via cbor_value_to_json_advance; the non-literal fprintf formats at 744/748 are not shown carrying input bytes (CBOR data is passed as arguments, e.g. \"\\\"%s\\\"\" with str), so a format-string bug is not evident, but it is the gateway to the risky helpers."
+  },
+  {
+   "candidate_id": "C005",
+   "function": "xrealloc",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "cbordump tool helper; old is reassigned from realloc and checked before return, so the use-after-free report is a false positive."
+  },
+  {
+   "candidate_id": "C006",
+   "function": "cbor_fprintf",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "vfprintf wrapper used as the stream callback of cbor_value_to_pretty; the format comes from the pretty printer's callers, and the material shows no path where decoded input becomes the format string."
+  },
+  {
+   "candidate_id": "C007",
+   "function": "generic_dump_base64",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Byte strings from the input are base64/base64url-encoded here during cbor_value_to_json; line 245 memcpy reads 4 bytes from in + i - 1 and line 249 reads in[i + 1] and in[i + 2], so the tail handling for lengths not divisible by 3 could over-read the input buffer or overrun the computed output size."
+  },
+  {
+   "candidate_id": "C008",
+   "function": "text_string_to_escaped",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "null-deref",
+   "reasoning": "Reached for every text string in cbor_value_to_json; the unchecked strdup(\"\") result is only NULL on allocation failure, and cbor_free(*str) on the error path is followed by *str = NULL, so no input-controlled defect is visible."
+  },
+  {
+   "candidate_id": "C009",
+   "function": "dumpFile",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "cbordump tool reading a file; xrealloc exits on failure, and fread writes at most bufsize - buflen bytes into buffer + buflen, so the copy is bounded."
+  },
+  {
+   "candidate_id": "C010",
+   "function": "encode_half",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Encoder-side float conversion; memcpy copies sizeof(v) from a local double into a local uint64_t, a fixed size with no input influence."
+  },
+  {
+   "candidate_id": "C011",
+   "function": "append_to_buffer",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Encoder append path driven by the caller's own data, not parsed input; the excerpt shows the would_overflow branch returning CborErrorOutOfMemory before the memcpy at line 290."
+  },
+  {
+   "candidate_id": "C012",
+   "function": "read_bytes_unchecked",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Parser helper that memcpy's n bytes from it->source.ptr + offset with no bounds check of its own; offset and n derive from lengths decoded from the input, so any caller that skips the can_read_bytes check (as read_bytes does) would over-read the input buffer."
+  },
+  {
+   "candidate_id": "C013",
+   "function": "iterate_memcpy",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Called by iterate_string_chunks for cbor_value_copy_text_string/byte_string with chunk lengths decoded from the input (including indefinite-length chunked strings); safety depends on the caller comparing the running total against *buflen, which is not visible in the excerpt."
+  },
+  {
+   "candidate_id": "C014",
+   "function": "cbor_value_get_half_float",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Reachable when decoding half-precision values, but the memcpy copies a fixed sizeof into the caller's output from an already-decoded value."
+  },
+  {
+   "candidate_id": "C015",
+   "function": "cbor_value_get_float",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Reachable when decoding single-precision values; the memcpy is a fixed-size copy of the decoded 32-bit value."
+  },
+  {
+   "candidate_id": "C016",
+   "function": "cbor_value_get_double",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Reachable when decoding double-precision values; the memcpy is a fixed-size copy of the decoded 64-bit value."
+  },
+  {
+   "candidate_id": "C017",
+   "function": "put16",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Encoder helper copying sizeof(uint16_t) from a local variable; fixed size, destination space is checked by the encoder."
+  },
+  {
+   "candidate_id": "C018",
+   "function": "put32",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Encoder helper copying sizeof(uint32_t) from a local variable; fixed size."
+  },
+  {
+   "candidate_id": "C019",
+   "function": "put64",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Encoder helper copying sizeof(uint64_t) from a local variable; encode_number_no_update calls it on buf + 1 of a two-element uint64_t array, which fits."
+  },
+  {
+   "candidate_id": "C020",
+   "function": "decode_half",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Half-float values from the input reach this conversion, but it copies exactly 2 bytes between a local unsigned short and a _Float16."
+  },
+  {
+   "candidate_id": "C021",
+   "function": "decode_base64_generic",
+   "verdict": "possible",
+   "reachable_from_input": false,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "json2cbor tool code decoding base64 byte strings from JSON input (metadata path); the output size is computed as ((strlen + 3) & ~3) * 3 / 4 while the decode loop advances out based on padding and alphabet lookups, so malformed or unpadded input could write past the allocation. Not part of the library's parsing API."
+  },
+  {
+   "candidate_id": "C022",
+   "function": "decode_base16",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "json2cbor tool hex decoder; the loop runs i < strlen/2 and reads string[i*2] and string[i*2 + 1], which stay within the string for odd lengths too."
+  },
+  {
+   "candidate_id": "C023",
+   "function": "decode_base64",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Wrapper that passes a static reverse alphabet to decode_base64_generic; any defect lies in the callee."
+  },
+  {
+   "candidate_id": "C024",
+   "function": "decode_base64url",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Wrapper that passes a static reverse alphabet to decode_base64_generic; any defect lies in the callee."
+  },
+  {
+   "candidate_id": "C025",
+   "function": "dump_bytestring_base64",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Wrapper selecting the base64 alphabet for byte strings in cbor_value_to_json; it is the route to generic_dump_base64 but has no risky operation itself."
+  },
+  {
+   "candidate_id": "C026",
+   "function": "dump_bytestring_base64url",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Wrapper selecting the base64url alphabet (the default for untagged byte strings) before calling generic_dump_base64; no risky operation itself."
+  },
+  {
+   "candidate_id": "C027",
+   "function": "decode_json",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "json2cbor tool encoding parsed cJSON objects; strlen/strcmp on item->string operate on cJSON object keys, and the suffix comparison is guarded by a length check."
+  },
+  {
+   "candidate_id": "C028",
+   "function": "array_to_json",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Iterates array elements of the input and recurses into value_to_json; recursion is bounded by nestingLevel, and the function itself does no memory operations."
+  },
+  {
+   "candidate_id": "C029",
+   "function": "cbor_value_to_json_advance",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Public entry point that starts value_to_json with CBOR_PARSER_MAX_RECURSIONS; no risky operation of its own, but it is the natural harness entry for the JSON converter."
+  },
+  {
+   "candidate_id": "C030",
+   "function": "decode_json_with_metadata",
+   "verdict": "possible",
+   "reachable_from_input": false,
+   "bug_class": "null-deref",
+   "reasoning": "json2cbor tool: *md.v++ at line 239 dereferences the metadata value string; if the JSON metadata supplies a non-string or missing \"v\", md.v may be NULL. Tool code, not the library parsing API."
+  },
+  {
+   "candidate_id": "C031",
+   "function": "encode_number_no_update",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Encoder writes into a local uint64_t buf[2] with bufend arithmetic bounded by sizeof(buf); values come from the caller, not parsed input."
+  },
+  {
+   "candidate_id": "C032",
+   "function": "validate_container",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Map-key sorting/uniqueness check during cbor_value_validate; memcmp uses the minimum of two lengths, both computed from pointers within already-parsed input, so it stays in bounds."
+  },
+  {
+   "candidate_id": "C033",
+   "function": "close_buffer",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Fallback open_memstream close writes the terminator at (*b->ptr)[*b->len]; unless write_to_buffer always reserves one byte beyond len, this is a one-byte heap overflow when stringified map-key output exactly fills the allocation."
+  },
+  {
+   "candidate_id": "C034",
+   "function": "get_utf8",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "heap-buffer-overflow",
+   "reasoning": "Decodes UTF-8 from input text strings (validation and JSON escaping); it checks n == 0 for the lead byte, but the continuation-byte reads at 73-89 are only safe if charsNeeded is compared to n, which the excerpt does not show, so truncated multibyte sequences at the end of a string could over-read."
+  },
+  {
+   "candidate_id": "C035",
+   "function": "encode_number",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Encoder wrapper that decrements the remaining count and calls encode_number_no_update; caller-supplied values only."
+  },
+  {
+   "candidate_id": "C036",
+   "function": "cbor_encode_tag",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Encoder wrapper for tags calling encode_number_no_update; caller-supplied values only."
+  },
+  {
+   "candidate_id": "C037",
+   "function": "stringify_map_key",
+   "verdict": "possible",
+   "reachable_from_input": true,
+   "bug_class": "double-free",
+   "reasoning": "Non-string map keys in the input are pretty-printed and passed to escape_text_string(key, NULL, NULL, ...); on error it frees *key, and given the free/use-after-free hits on buf inside escape_text_string, an error after an internal free or realloc could make this a double free. It also exercises the offsetp == NULL path."
+  },
+  {
+   "candidate_id": "C038",
+   "function": "map_to_json",
+   "verdict": "unlikely",
+   "reachable_from_input": true,
+   "bug_class": "none",
+   "reasoning": "Iterates input map entries, prints the key and frees it on I/O error before returning; ownership looks consistent, and the risky work happens in stringify_map_key and value_to_json."
+  },
+  {
+   "candidate_id": "C039",
+   "function": "parse_meta_data",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "json2cbor tool reading metadata keys with strcmp on cJSON object keys; at worst prints a NULL valuestring through %s on a malformed type, not a memory-safety defect in the library."
+  },
+  {
+   "candidate_id": "C040",
+   "function": "append_byte_to_buffer",
+   "verdict": "unlikely",
+   "reachable_from_input": false,
+   "bug_class": "none",
+   "reasoning": "Encoder wrapper appending one byte through append_to_buffer, which checks for overflow."
+  }
+ ],
+ "fuzz_targets": [
+  {
+   "function": "escape_text_string",
+   "priority": 5,
+   "why": "Input text strings and map keys reach an unchecked-looking memcpy plus free/reuse paths and a NULL offsetp path; reach it with cbor_value_to_json on text strings, multibyte UTF-8 and non-string map keys."
+  },
+  {
+   "function": "generic_dump_base64",
+   "priority": 4,
+   "why": "Byte strings of every length mod 3 exercise the tail reads at in[i+1], in[i+2] and the 4-byte memcpy from in + i - 1."
+  },
+  {
+   "function": "stringify_map_key",
+   "priority": 4,
+   "why": "Non-string map keys drive the error path that frees *key after escape_text_string; candidate double free."
+  },
+  {
+   "function": "get_utf8",
+   "priority": 4,
+   "why": "Truncated or overlong multibyte sequences at the end of text strings test the continuation-byte bounds."
+  },
+  {
+   "function": "iterate_memcpy",
+   "priority": 3,
+   "why": "Chunked (indefinite-length) strings copied with cbor_value_copy_text_string/byte_string into a small fixed buffer test the total-vs-buflen check."
+  },
+  {
+   "function": "read_bytes_unchecked",
+   "priority": 3,
+   "why": "Core parser copy from the input buffer with input-derived offset and length; truncated headers and lengths near the buffer end test the callers' checks."
+  },
+  {
+   "function": "value_to_json",
+   "priority": 3,
+   "why": "Dispatcher for all types in the JSON converter; tags, simple values and floats route through it."
+  },
+  {
+   "function": "close_buffer",
+   "priority": 2,
+   "why": "Possible one-byte terminator overflow in the fallback open_memstream used for stringified map keys."
+  },
+  {
+   "function": "validate_container",
+   "priority": 2,
+   "why": "Map-key ordering and uniqueness validation over input keys of differing lengths."
+  },
+  {
+   "function": "decode_base64_generic",
+   "priority": 1,
+   "why": "Tool-only json2cbor base64 decoder with computed output size; worth a separate harness if json2cbor is in scope."
+  }
+ ],
+ "dictionary_tokens": [
+  "\\x9f",
+  "\\xff",
+  "\\x5f",
+  "\\x7f",
+  "\\xbf",
+  "\\xa1",
+  "\\x81",
+  "\\x18",
+  "\\x19",
+  "\\x1a",
+  "\\x1b",
+  "\\xd5",
+  "\\xd6",
+  "\\xd7",
+  "\\xd8\\x21",
+  "\\xd8\\x22",
+  "\\xc0",
+  "\\xc1",
+  "\\xf4",
+  "\\xf5",
+  "\\xf6",
+  "\\xf7",
+  "\\xf8",
+  "\\xf9",
+  "\\xfa",
+  "\\xfb",
+  "\\xc3\\xa9",
+  "\\xe2\\x82\\xac",
+  "\\xf0\\x9f\\x98\\x80",
+  "\\xed\\xa0\\x80",
+  "\\xc0\\x80",
+  "\"",
+  "\\\\",
+  "\\x01"
+ ]
+}
