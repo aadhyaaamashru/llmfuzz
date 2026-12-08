@@ -10,13 +10,14 @@ import time
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 from pipeline.targets import TARGETS, lookup  # noqa: E402
+from pipeline.triage import resolve_mode as resolve_llm_mode  # noqa: E402
 
 SA = os.path.join(ROOT, "static_analysis")
 IMAGE = os.environ.get("LLMFUZZ_IMAGE", "llmfuzz")
 VOLUME = "llmfuzz-codeql"
 STAGES = ["sa", "llm", "harness", "fuzz", "crashes"]
 IN_CONTAINER = bool(os.environ.get("LLMFUZZ_CONTAINER"))
-# each stage runs in its own container: sa and llm get the network, the rest don't
+# each containerized stage gets only what it needs; Codex triage is the one host-side stage
 PROFILE = {"sa": "net", "llm": "net", "harness": "offline", "fuzz": "fuzz", "crashes": "offline"}
 # passed from the host into the containers that use the network
 PASS_ENV = ["ANTHROPIC_API_KEY", "LLMFUZZ_MODEL", "LLMFUZZ_EFFORT", "LLMFUZZ_REPLICAS", "LLMFUZZ_LLM_MODE",
@@ -162,8 +163,12 @@ def static_analysis(args, name, run_id, url, ref):
 
 def llm_triage(args, name, run_id):
     res = os.path.join(ROOT, "results", run_id)
-    run([sys.executable, "-m", "pipeline.compact", os.path.join(res, "findings.json"), os.path.join(res, "compact.json"),
-         "--target-dir", os.path.join(ROOT, "targets", name)], cwd=ROOT)
+    findings = os.path.join(res, "findings.json")
+    target = os.path.join(ROOT, "targets", name)
+    if not os.path.exists(findings) or not os.path.isdir(target):
+        sys.exit(f"LLM triage needs targets/{name}/ and results/{run_id}/findings.json; run --sa first")
+    run([sys.executable, "-m", "pipeline.compact", findings, os.path.join(res, "compact.json"),
+         "--target-dir", target], cwd=ROOT)
     run([sys.executable, "-m", "pipeline.triage", os.path.join(res, "compact.json"), os.path.join(res, "triage.json"),
          "--target", name, "--mode", args.llm_mode], cwd=ROOT)
 
@@ -232,8 +237,10 @@ def stage_args(args, target):
 
 
 def run_stage(args, stage, target, name, run_id, url, ref):
-    # the host starts a container per stage; inside it (and for fuzz, which starts its own) run the stage directly
-    if not IN_CONTAINER and stage != "fuzz":
+    # ChatGPT auth stays on the host. Other non-fuzz stages each run in a purpose-limited container.
+    if not IN_CONTAINER and stage == "llm" and args.llm_mode == "codex":
+        llm_triage(args, name, run_id)
+    elif not IN_CONTAINER and stage != "fuzz":
         in_docker(PROFILE[stage], ["python3", "main.py", *stage_args(args, target), "--only", stage])
     elif stage == "sa":
         static_analysis(args, name, run_id, url, ref)
@@ -258,6 +265,10 @@ def run_target(args, target):
             print(f"[*] stage {stage} took {time.time() - t0:.0f}s", flush=True)
 
 
+def needs_docker(args):
+    return args.clean_build or any(s != "llm" or args.llm_mode != "codex" for s in args.stages)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", default="mxml",
@@ -276,9 +287,10 @@ def main():
     ap.add_argument("--only", choices=STAGES, help=argparse.SUPPRESS)
     ap.add_argument("--sa-backend", choices=["both", "semgrep", "codeql"],
                     default=os.environ.get("LLMFUZZ_SA_BACKEND", "both"))
-    ap.add_argument("--llm-mode", choices=["auto", "api", "recorded"], default=os.environ.get("LLMFUZZ_LLM_MODE", "auto"),
-                    help="api needs ANTHROPIC_API_KEY, recorded replays recorded/<target>/triage.json, "
-                         "auto picks api when the key is set")
+    ap.add_argument("--llm-mode", choices=["auto", "api", "codex", "recorded"],
+                    default=os.environ.get("LLMFUZZ_LLM_MODE", "auto"),
+                    help="api uses Anthropic, codex uses a ChatGPT-authenticated Codex CLI, recorded replays saved "
+                         "results; auto tries api, then codex, then recorded")
     ap.add_argument("--budget", type=int, default=300, help="fuzzing seconds per harness (default 300)")
     ap.add_argument("--jobs", type=int, default=0, help="harnesses fuzzed in parallel (default: CPU count)")
     ap.add_argument("--harnesses", default="auto",
@@ -286,9 +298,11 @@ def main():
     ap.add_argument("--max-harnesses", type=int, default=0, help="fuzz at most this many harnesses (0 = no limit)")
     args = ap.parse_args()
     args.stages = [args.only] if args.only else ([s for s in STAGES if getattr(args, s)] or STAGES)
+    if "llm" in args.stages:
+        args.llm_mode = resolve_llm_mode(args.llm_mode)
     targets = list(TARGETS) if args.target == "all" else args.target.split(",")
 
-    if not IN_CONTAINER:
+    if not IN_CONTAINER and needs_docker(args):
         build_image(args.clean_build, args.no_build)
     for t in targets:
         run_target(args, t)

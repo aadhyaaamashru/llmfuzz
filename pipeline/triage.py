@@ -1,17 +1,23 @@
 # stage 2: LLM triage of the compact view -> triage.json (verdict per candidate, fuzz targets, dictionary tokens)
-# modes: api calls the Anthropic Messages API (needs ANTHROPIC_API_KEY), N replicas and a majority vote;
-# recorded copies recorded/<target>/triage.json so the pipeline runs without a key; auto picks api when the key is set
+# modes: api calls the Anthropic Messages API (needs ANTHROPIC_API_KEY), codex calls the local Codex CLI
+# with ChatGPT authentication, and recorded copies recorded/<target>/triage.json; live modes combine replicas by vote
 # usage: python3 -m pipeline.triage compact.json out.json --target NAME [--mode auto] [--replicas 3]
 import argparse
 import collections
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-MODEL = os.environ.get("LLMFUZZ_MODEL", "claude-sonnet-5-5")
+ANTHROPIC_MODEL = os.environ.get("LLMFUZZ_MODEL", "claude-sonnet-5-5")
+CODEX_MODEL = os.environ.get("LLMFUZZ_CODEX_MODEL")
+MIN_CODEX_VERSION = (0, 174, 0)
 
 SCHEMA = {
     "type": "object",
@@ -47,6 +53,56 @@ def user_message(view, target):
             "highest-ranked follow.\n\n" + json.dumps(view["candidates"], indent=1))
 
 
+def codex_auth():
+    """Return chatgpt, other, or None without exposing credentials or interactive prompts."""
+    if not shutil.which("codex"):
+        return None
+    try:
+        p = subprocess.run(["codex", "login", "status"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    status = (p.stdout + p.stderr).lower()
+    if p.returncode:
+        return None
+    return "chatgpt" if "chatgpt" in status else "other"
+
+
+def codex_version():
+    if not shutil.which("codex"):
+        return None
+    try:
+        p = subprocess.run(["codex", "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", p.stdout + p.stderr)
+    return tuple(map(int, match.groups())) if p.returncode == 0 and match else None
+
+
+def resolve_mode(mode):
+    if mode == "auto":
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            return "api"
+        if (codex_version() or ()) >= MIN_CODEX_VERSION and codex_auth() == "chatgpt":
+            return "codex"
+        return "recorded"
+    if mode == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
+        sys.exit("--llm-mode api requires ANTHROPIC_API_KEY")
+    if mode == "codex":
+        version = codex_version()
+        if version is None:
+            sys.exit("--llm-mode codex requires the Codex CLI; install it, then run: codex login")
+        if version < MIN_CODEX_VERSION:
+            need = ".".join(map(str, MIN_CODEX_VERSION))
+            have = ".".join(map(str, version))
+            sys.exit(f"--llm-mode codex requires Codex CLI >= {need} (found {have}); update Codex and retry")
+        auth = codex_auth()
+        if auth is None:
+            sys.exit("Codex CLI is not logged in; run: codex login")
+        if auth != "chatgpt":
+            sys.exit("--llm-mode codex requires 'Sign in with ChatGPT'; the active Codex login would use separate API billing")
+    return mode
+
+
 def call_api(view, target, model, effort):
     # imported here so recorded mode doesn't need the SDK
     import anthropic
@@ -67,6 +123,33 @@ def call_api(view, target, model, effort):
         raise RuntimeError("output hit max_tokens")
     text = next(b.text for b in msg.content if b.type == "text")
     return json.loads(text), {"input_tokens": msg.usage.input_tokens, "output_tokens": msg.usage.output_tokens}
+
+
+def call_codex(view, target, model, effort):
+    with open(os.path.join(HERE, "prompts", "triage.md")) as f:
+        prompt = f.read() + "\n\n--- TRIAGE INPUT ---\n" + user_message(view, target)
+    with tempfile.TemporaryDirectory(prefix="llmfuzz-codex-") as tmp:
+        schema = os.path.join(tmp, "schema.json")
+        answer = os.path.join(tmp, "answer.json")
+        with open(schema, "w") as f:
+            json.dump(SCHEMA, f)
+        cmd = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral",
+               "--ignore-user-config", "--disable", "shell_tool", "--output-schema", schema,
+               "--output-last-message", answer, "-c", 'approval_policy="never"',
+               "-c", f"model_reasoning_effort={json.dumps(effort)}"]
+        if model:
+            cmd += ["--model", model]
+        cmd += ["-"]
+        p = subprocess.run(cmd, input=prompt, text=True, capture_output=True, cwd=tmp)
+        if p.returncode:
+            raise RuntimeError(f"Codex CLI failed with exit code {p.returncode}; run 'codex login status' and "
+                               "'codex --version', then retry")
+        try:
+            with open(answer) as f:
+                reply = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            raise RuntimeError(f"Codex did not produce valid structured output: {e}") from e
+    return reply, {"auth_method": "chatgpt"}
 
 
 def vote(replies):
@@ -99,7 +182,7 @@ def vote(replies):
 def recorded(args):
     path = args.recorded or os.path.join(ROOT, "recorded", args.target, "triage.json")
     if not os.path.exists(path):
-        sys.exit(f"no ANTHROPIC_API_KEY and no recorded verdicts at {path}")
+        sys.exit(f"no live LLM configured and no recorded verdicts at {path}")
     with open(path) as f:
         out = json.load(f)
     out["mode"] = "recorded"
@@ -108,17 +191,20 @@ def recorded(args):
     return out
 
 
-def api(args, view):
+def live(args, view, mode):
     replies, usage = [], []
+    call = call_api if mode == "api" else call_codex
     for i in range(args.replicas):
         t0 = time.time()
-        r, u = call_api(view, args.target, args.model, args.effort)
+        r, u = call(view, args.target, args.model, args.effort)
         replies.append(r)
         usage.append(dict(u, seconds=round(time.time() - t0, 1)))
-        print(f"[*] llm triage: replica {i + 1}/{args.replicas} done ({u['output_tokens']} output tokens)")
+        detail = f"{u['output_tokens']} output tokens" if "output_tokens" in u else "ChatGPT-authenticated Codex"
+        print(f"[*] llm triage: {mode} replica {i + 1}/{args.replicas} done ({detail})")
     cands, targets, tokens = vote(replies)
-    return {"mode": "api", "model": args.model, "effort": args.effort, "replicas": args.replicas,
-            "produced_by": f"pipeline.triage api mode, {args.replicas} replicas, majority vote",
+    return {"mode": mode, "model": args.model or "codex-default", "effort": args.effort,
+            "replicas": args.replicas,
+            "produced_by": f"pipeline.triage {mode} mode, {args.replicas} replicas, majority vote",
             "usage": usage, "candidates": cands, "fuzz_targets": targets,
             "dictionary_tokens": tokens, "raw_replies": replies}
 
@@ -128,19 +214,26 @@ def main():
     ap.add_argument("compact")
     ap.add_argument("out")
     ap.add_argument("--target", required=True, help="target name, e.g. mxml")
-    ap.add_argument("--mode", choices=["auto", "api", "recorded"], default=os.environ.get("LLMFUZZ_LLM_MODE", "auto"))
-    ap.add_argument("--replicas", type=int, default=int(os.environ.get("LLMFUZZ_REPLICAS", "3")))
-    ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--mode", choices=["auto", "api", "codex", "recorded"],
+                    default=os.environ.get("LLMFUZZ_LLM_MODE", "auto"))
+    ap.add_argument("--replicas", type=int)
+    ap.add_argument("--model")
     ap.add_argument("--effort", default=os.environ.get("LLMFUZZ_EFFORT", "high"))
     ap.add_argument("--recorded", help="recorded triage file (default recorded/<target>/triage.json)")
     args = ap.parse_args()
-    mode = args.mode
-    if mode == "auto":
-        mode = "api" if os.environ.get("ANTHROPIC_API_KEY") else "recorded"
+    mode = resolve_mode(args.mode)
+    if args.replicas is None:
+        default_replicas = "1" if mode == "codex" else os.environ.get("LLMFUZZ_REPLICAS", "3")
+        args.replicas = int(os.environ.get("LLMFUZZ_CODEX_REPLICAS", default_replicas)) if mode == "codex" \
+            else int(default_replicas)
+    if args.replicas < 1:
+        ap.error("--replicas must be at least 1")
+    if args.model is None:
+        args.model = CODEX_MODEL if mode == "codex" else ANTHROPIC_MODEL
 
     with open(args.compact) as f:
         view = json.load(f)
-    out = recorded(args) if mode == "recorded" else api(args, view)
+    out = recorded(args) if mode == "recorded" else live(args, view, mode)
     with open(args.out, "w") as f:
         json.dump(out, f, indent=1)
     n = collections.Counter(c["verdict"] for c in out["candidates"])

@@ -56,7 +56,7 @@ in that script, not a separate tool you run by hand.
 | [`static_analysis/`](static_analysis/) | Stage 1, the static analyzer (Semgrep + CodeQL): library ──► `findings.json`. How to run it and read its output: [static_analysis/README.md](static_analysis/README.md) |
 | [`pipeline/`](pipeline/) | Stages 2 to 5: `compact.py` (ranked per-function view of the findings for the LLM), `triage.py` (LLM triage, prompt in `prompts/triage.md`), `harness.py` (pick and build harnesses, seeds, dictionary), `fuzz.py` (one AFL++ run), `crashes.py` (replay, dedupe, minimise, private report), `targets.py` (target registry) |
 | [`harnesses/`](harnesses/) | The harness library: 17 reference harnesses (mxml 5, tinycbor 7, quirc 5) with their seed generators and dictionaries |
-| [`recorded/`](recorded/) | Recorded LLM triage verdicts, used when no `ANTHROPIC_API_KEY` is set (each file says how it was made) |
+| [`recorded/`](recorded/) | Recorded LLM triage verdicts, used when neither live backend is available (each file says how it was made) |
 | `main.py`, `setup.sh`, `Dockerfile` | The orchestrator and the one image every stage runs in |
 
 Created by a run and git-ignored: `targets/` (library checkouts), `results/<run>/` (findings, triage,
@@ -66,13 +66,13 @@ inputs and bug write-ups only ever go to `private/`.
 
 ## How the stages run
 
-`main.py` runs on the host, builds the image once and starts **one container per stage**, each with
-only the access it needs:
+`main.py` runs on the host and builds the image once. Codex triage runs on the host so ChatGPT
+credentials never enter Docker; every other stage gets a separate container with only the access it needs:
 
 | stage | flag | network | what it does |
 |---|---|---|---|
 | 1 static analysis | `--sa` | yes (clone) | clone the library at the pinned ref, Semgrep + CodeQL ──► `results/<run>/findings.json` |
-| 2 LLM triage | `--llm` | yes (API) | `compact.json` (top 40 functions with code excerpts) ──► LLM verdict per candidate, fuzz targets with priorities, dictionary tokens ──► `triage.json` |
+| 2 LLM triage | `--llm` | host for Codex; yes for API | `compact.json` (top 40 functions with code excerpts) ──► LLM verdict per candidate, fuzz targets with priorities, dictionary tokens ──► `triage.json` |
 | 3 harness | `--harness` | none | score each harness in `harnesses/<target>/` by the LLM's fuzz targets it drives, build the chosen ones twice (`fz`: afl-clang-fast + ASan; `rp`: clang + ASan + UBSan for replay), generate seeds and drop any that crash, write the AFL++ dictionary (target dictionary + LLM tokens) ──► `plan.json` |
 | 4 fuzz | `--fuzz` | none | one container per harness, `--jobs` at a time: non-root, all capabilities dropped, read-only root and checkout, one writable directory, 1 CPU, 2 GB, 256 processes; `afl-fuzz -V <budget>` ──► `fuzz.json` |
 | 5 crash triage | `--crashes` | none | replay every saved crash under ASan + UBSan, dedupe by sanitizer error and top three library frames, `afl-tmin` each unique bug ──► `private/<run>/report.md`, `crashes.json`, `bugs/<id>/` |
@@ -84,8 +84,11 @@ fuzz and adds dictionary tokens, rather than writing a new harness.
 
 - Docker (Linux, macOS or Windows with WSL). Fuzzing uses one CPU per harness; 4 cores and 8 GB are plenty.
 - Python 3.9+ on the host
-- Network access for the image build, the clone and (optionally) the Anthropic API
-- Optional: `ANTHROPIC_API_KEY` for live LLM triage. Without it the recorded verdicts in `recorded/` are used.
+- Network access for the image build, the clone and live LLM triage
+- For ChatGPT plan usage: [Codex CLI](https://developers.openai.com/codex/cli) 0.174.0 or newer,
+  signed in with `codex login` and **Sign in with ChatGPT**
+- Alternatively, `ANTHROPIC_API_KEY` enables Anthropic API triage. API usage is billed separately
+  from a ChatGPT subscription. Without either live backend, `recorded/` verdicts are used.
 
 On Linux hosts AFL++ may warn about `/proc/sys/kernel/core_pattern`; the pipeline sets
 `AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1`, so nothing needs changing on the host.
@@ -98,12 +101,15 @@ On Linux hosts AFL++ may warn about `/proc/sys/kernel/core_pattern`; the pipelin
 
 This builds the `llmfuzz` image (Ubuntu 24.04, AFL++ 4.09c, clang/LLVM 17 with the sanitizer
 runtimes, Semgrep 1.185.0, CodeQL 2.27.4, Anthropic SDK 2.14.0) and runs every stage on mxml v4.0.6.
-The first build takes a few minutes; later runs reuse the image and skip static analysis already done.
+When no Anthropic key is set, a ChatGPT-authenticated Codex CLI is selected automatically. The first
+build takes a few minutes; later runs reuse the image and skip static analysis already done.
 
 ## Reproducing the results
 
 ```bash
-export ANTHROPIC_API_KEY=...                         # optional; omit to use recorded/ verdicts
+codex login                                          # choose Sign in with ChatGPT (once)
+./setup.sh --target all --llm-mode codex --budget 300 # use that account's Codex allowance/credits
+# Or: export ANTHROPIC_API_KEY=...                   # optional Anthropic API backend
 ./setup.sh --target all --budget 300                 # mxml, tinycbor and quirc, 5 minutes per harness
 ./setup.sh --target mxml --budget 900                # longer budget for mxml
 ./setup.sh --target tinycbor --harness --fuzz --crashes --harnesses h3_encoder,h4_enc_big   # encoder harnesses (the LLM's picks skip them)
@@ -120,13 +126,18 @@ cat private/tinycbor-v7.1/report.md                  # unique bugs (private, do 
 ./setup.sh --budget 600 --jobs 4               # seconds per harness, harnesses fuzzed in parallel
 ./setup.sh --harnesses all                     # fuzz every harness, not only those matching the LLM's targets
 ./setup.sh --harnesses sax_keep,findpath       # chosen harnesses by name (see pipeline/targets.py)
+./setup.sh --llm --llm-mode codex              # live triage using ChatGPT plan allowance
 ./setup.sh --llm-mode recorded                 # replay recorded verdicts even when a key is set
 ./setup.sh --rerun                             # scan again even if findings.json exists
 ./setup.sh --clean-build                       # delete everything (not private/) and build from scratch
 ./setup.sh --sa | --llm | --harness | --fuzz | --crashes   # run only these stages (combinable)
 ```
 
-With no stage flag, every stage runs. Stages always run inside Docker.
+With no stage flag, every stage runs. Codex triage runs on the host; all other stages run in Docker.
+`--llm-mode auto` preserves the existing Anthropic behavior when `ANTHROPIC_API_KEY` is set, then
+tries a ChatGPT-authenticated Codex CLI, and finally falls back to `recorded/`.
+ChatGPT authentication avoids OpenAI API-key billing, but the account may use purchased credits after
+its included allowance is exhausted according to its ChatGPT usage and credit settings.
 
 `--clean-build` deletes the `llmfuzz` image and its containers, the `llmfuzz-codeql` volume
 (CodeQL databases for every library), and the `results/`, `work/` and `targets/` folders. It
@@ -137,10 +148,12 @@ then rebuilds the image without cache and runs as usual. `private/` is kept.
 | variable | default | meaning |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | unset | enables live LLM triage (passed only to the LLM stage container) |
-| `LLMFUZZ_MODEL` | `claude-sonnet-5-5` | model for LLM triage |
-| `LLMFUZZ_REPLICAS` | `3` | independent triage runs, combined by majority vote |
+| `LLMFUZZ_MODEL` | `claude-sonnet-5-5` | model for Anthropic triage |
+| `LLMFUZZ_REPLICAS` | `3` | independent Anthropic triage runs, combined by majority vote |
 | `LLMFUZZ_EFFORT` | `high` | effort level for triage |
-| `LLMFUZZ_LLM_MODE` | `auto` | `api`, `recorded`, or `auto` (api when the key is set) |
+| `LLMFUZZ_LLM_MODE` | `auto` | `api`, `codex`, `recorded`, or `auto` |
+| `LLMFUZZ_CODEX_MODEL` | Codex default | optional model override for Codex triage |
+| `LLMFUZZ_CODEX_REPLICAS` | `1` | Codex triage runs; increase only when the extra plan usage is intentional |
 | `LLMFUZZ_SA_BACKEND` | `both` | `semgrep`, `codeql` or `both` |
 | `LLMFUZZ_TMIN_SECS` | `60` | afl-tmin time per unique bug |
 | `LLMFUZZ_FUZZ_MEMORY` | `2g` | memory cap of each fuzzing container |
